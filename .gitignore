@@ -1,0 +1,4 @@
+sudoku
+*.o
+*.out
+a.out
