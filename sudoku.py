@@ -1,281 +1,245 @@
-"""
-Sudoku Solver - Backtracking
-Design and Analysis of Algorithms - Final Project
+# Sudoku solver using backtracking. Works for 4x4 and 9x9 puzzles.
+#
+# Usage:
+#   python sudoku.py 9 puzzle9.txt
+#   python sudoku.py 4 puzzle4.txt --trace
+#   python sudoku.py 9 puzzle9.txt --count
+#
+# A puzzle file has one row per line. A dot or a 0 is an empty cell.
 
-The grid is filled cell by cell. For every empty cell the program tries the
-digits 1..N in order; a digit is accepted only when it does not already
-appear in the same row, the same column or the same box. When no digit fits,
-the program erases the previous cell and tries the next digit there. That is
-the backtracking step.
-
-Run:
-    python sudoku.py 9 puzzle9.txt           solve a 9x9 puzzle
-    python sudoku.py 4 puzzle4.txt --trace   print every step of the search
-    python sudoku.py 9 --count puzzle9.txt   count the solutions (max 2)
-    python sudoku.py 9 --generate 7          build a new puzzle with a unique solution
-"""
-
-import random
 import sys
 import time
 
-N = 9            # grid size: 9 (or 4 for the small example)
-B = 3            # box size: 3 (or 2)
 
-grid = []        # grid[r][c], 0 means empty
-row_used = []    # row_used[r][d] : digit d is already in row r
-col_used = []    # col_used[c][d] : digit d is already in column c
-box_used = []    # box_used[b][d] : digit d is already in box b
+def read_puzzle(filename, n):
+    # Read the puzzle file into a list of rows. Empty cells are stored as 0.
+    try:
+        file = open(filename)
+    except OSError:
+        print("Cannot open the file:", filename)
+        return None
+    lines = file.readlines()
+    file.close()
 
-nodes = 0        # digits tested (nodes of the search tree)
-backs = 0        # times a cell was erased again
-sols = 0         # solutions found
-step = 0         # step counter used by the trace
-trace_mode = False
-limit = 1        # stop after this many solutions
+    grid = []
+    for line in lines:
+        line = line.strip()
+        if line == "":
+            continue
+        row = []
+        for ch in line:
+            if ch == "." or ch == "0":
+                row.append(0)
+            elif "1" <= ch <= str(n):
+                row.append(int(ch))
+            else:
+                print("Bad character in the file:", ch)
+                return None
+        grid.append(row)
+
+    if len(grid) != n:
+        print("The file must have", n, "rows")
+        return None
+    for row in grid:
+        if len(row) != n:
+            print("Every row must have", n, "cells")
+            return None
+    return grid
 
 
-def box_of(r, c):
-    return (r // B) * B + (c // B)
-
-
-def print_grid(g):
-    for r in range(N):
-        line = "    "
-        for c in range(N):
-            line += str(g[r][c]) if g[r][c] else "."
-            if c % B == B - 1 and c != N - 1:
-                line += " | "
-            elif c != N - 1:
-                line += " "
-        print(line)
-        if r % B == B - 1 and r != N - 1:
-            print("    " + "-" * (2 * N + B - 1))
-
-
-def find_empty():
-    """First empty cell in reading order, or None when the grid is full."""
-    for r in range(N):
-        for c in range(N):
+def print_grid(grid):
+    n = len(grid)
+    box = int(n ** 0.5)               # 2 for a 4x4 grid, 3 for a 9x9 grid
+    for r in range(n):
+        line = ""
+        for c in range(n):
             if grid[r][c] == 0:
-                return r, c
+                line += ". "
+            else:
+                line += str(grid[r][c]) + " "
+            if c % box == box - 1 and c != n - 1:
+                line += "| "
+        print(line)
+        if r % box == box - 1 and r != n - 1:
+            print("-" * len(line))
+
+
+def why_not(grid, row, col, num):
+    # Returns the reason why num cannot go in this cell,
+    # or an empty text if it can.
+    n = len(grid)
+    box = int(n ** 0.5)
+
+    for i in range(n):
+        if grid[row][i] == num:
+            return "same row"
+
+    for i in range(n):
+        if grid[i][col] == num:
+            return "same column"
+
+    # top left corner of the box that holds this cell
+    start_row = row - row % box
+    start_col = col - col % box
+    for r in range(start_row, start_row + box):
+        for c in range(start_col, start_col + box):
+            if grid[r][c] == num:
+                return "same box"
+
+    return ""
+
+
+def is_valid(grid, row, col, num):
+    return why_not(grid, row, col, num) == ""
+
+
+def has_conflict(grid):
+    # True if the given numbers of the puzzle already break a rule.
+    # Each number is taken out and checked against the rest of the grid.
+    n = len(grid)
+    for r in range(n):
+        for c in range(n):
+            num = grid[r][c]
+            if num != 0:
+                grid[r][c] = 0
+                ok = is_valid(grid, r, c, num)
+                grid[r][c] = num
+                if not ok:
+                    return True
+    return False
+
+
+def find_empty(grid):
+    # First empty cell in reading order, or None when the grid is full.
+    n = len(grid)
+    for row in range(n):
+        for col in range(n):
+            if grid[row][col] == 0:
+                return row, col
     return None
 
 
-def solve():
-    """Backtracking search. Returns True when the caller must stop (limit reached)."""
-    global nodes, backs, sols, step
-
-    empty = find_empty()
-    if empty is None:                       # no empty cell: the grid is a solution
-        sols += 1
-        if sols == 1 and limit == 1:
-            print("Solution 1:")
-            print_grid(grid)
-            print()
-        return sols >= limit
-
-    r, c = empty
-    b = box_of(r, c)
-    for d in range(1, N + 1):
-        nodes += 1
-        if row_used[r][d] or col_used[c][d] or box_used[b][d]:
-            if trace_mode:
-                step += 1
-                if row_used[r][d]:
-                    why = "same row"
-                elif col_used[c][d]:
-                    why = "same column"
-                else:
-                    why = "same box"
-                print(f"[{step}] ({r},{c}) try {d}  -> rejected ({why})")
-            continue
-
-        grid[r][c] = d
-        row_used[r][d] = col_used[c][d] = box_used[b][d] = True
-        if trace_mode:
-            step += 1
-            print(f"[{step}] ({r},{c}) try {d}  -> PLACED")
-
-        if solve():
-            return True                     # keep the solution, do not undo it
-
-        grid[r][c] = 0                      # backtrack
-        row_used[r][d] = col_used[c][d] = box_used[b][d] = False
-        backs += 1
-        if trace_mode:
-            step += 1
-            print(f"[{step}] backtrack ({r},{c}) erase {d}")
-
-    return False                            # no digit fits: the caller backtracks
+def show_step(stats, text):
+    stats["steps"] += 1
+    print("[" + str(stats["steps"]) + "] " + text)
 
 
-def setup(n):
-    global N, B, grid, row_used, col_used, box_used
-    global nodes, backs, sols, step
+def solve(grid, stats, trace):
+    # Fills the grid one empty cell at a time.
+    # Returns True when the grid is solved and False when there is no solution.
+    empty = find_empty(grid)
+    if empty is None:
+        return True
+    row, col = empty
+    n = len(grid)
 
-    N = n
-    B = 2 if n == 4 else 3
-    grid = [[0] * N for _ in range(N)]
-    row_used = [[False] * (N + 1) for _ in range(N)]
-    col_used = [[False] * (N + 1) for _ in range(N)]
-    box_used = [[False] * (N + 1) for _ in range(N)]
-    nodes = backs = sols = step = 0
+    for num in range(1, n + 1):
+        stats["tries"] += 1
 
+        if is_valid(grid, row, col, num):
+            grid[row][col] = num
+            if trace:
+                show_step(stats, f"({row},{col}) try {num}  -> PLACED")
 
-def load_grid(g):
-    global grid
-    grid = [row[:] for row in g]
-    for r in range(N):
-        for c in range(N):
-            d = grid[r][c]
-            if d:
-                row_used[r][d] = col_used[c][d] = box_used[box_of(r, c)][d] = True
-
-
-def read_file(path):
-    try:
-        with open(path) as f:
-            lines = f.readlines()
-    except OSError:
-        print(f"cannot open {path}")
-        return False
-
-    g = [[0] * N for _ in range(N)]
-    r = 0
-    for line in lines:
-        if r == N:
-            break
-        c = 0
-        for ch in line.rstrip("\n"):
-            if "1" <= ch <= str(N):
-                g[r][c] = int(ch)
-                c += 1
-            elif ch == "." or ch == "0":
-                g[r][c] = 0
-                c += 1
-            if c == N:
-                break
-        if c > 0:
-            r += 1
-    if r < N:
-        print(f"the file does not hold {N} rows")
-        return False
-    load_grid(g)
-    return True
-
-
-def generate(seed):
-    """Random complete grid, then cells are removed while the solution stays unique."""
-    global limit
-
-    rng = random.Random(seed)
-    g = [[0] * N for _ in range(N)]
-    r_used = [[False] * (N + 1) for _ in range(N)]
-    c_used = [[False] * (N + 1) for _ in range(N)]
-    b_used = [[False] * (N + 1) for _ in range(N)]
-    digits = list(range(1, N + 1))
-
-    def fill(pos):
-        if pos == N * N:
-            return True
-        r, c = divmod(pos, N)
-        b = box_of(r, c)
-        rng.shuffle(digits)
-        for d in digits:
-            if r_used[r][d] or c_used[c][d] or b_used[b][d]:
-                continue
-            g[r][c] = d
-            r_used[r][d] = c_used[c][d] = b_used[b][d] = True
-            if fill(pos + 1):
+            if solve(grid, stats, trace):
                 return True
-            g[r][c] = 0
-            r_used[r][d] = c_used[c][d] = b_used[b][d] = False
-        return False
 
-    fill(0)
+            # the rest of the grid failed, so erase the digit (backtrack)
+            grid[row][col] = 0
+            stats["backtracks"] += 1
+            if trace:
+                show_step(stats, f"backtrack ({row},{col}) erase {num}")
+        else:
+            if trace:
+                reason = why_not(grid, row, col, num)
+                show_step(stats, f"({row},{col}) try {num}  -> rejected ({reason})")
 
-    cells = list(range(N * N))
-    rng.shuffle(cells)
-    for idx in cells:
-        r, c = divmod(idx, N)
-        keep = g[r][c]
-        g[r][c] = 0
-        setup(N)
-        load_grid(g)
-        limit = 2
-        solve()
-        if sols != 1:
-            g[r][c] = keep                  # removing it would break uniqueness
+    # no digit fits in this cell, so the previous cell must change
+    return False
 
-    setup(N)
-    load_grid(g)
-    print(f"puzzle (seed {seed}):")
-    print_grid(g)
-    given = sum(1 for row in g for v in row if v)
-    print(f"givens: {given}")
-    print("solution:")
-    limit = 1
-    solve()
+
+def count_solutions(grid, stats, limit):
+    # Same search as solve(), but it keeps going after a solution is found.
+    # It stops once it has found limit solutions.
+    empty = find_empty(grid)
+    if empty is None:
+        return 1
+    row, col = empty
+    found = 0
+
+    for num in range(1, len(grid) + 1):
+        stats["tries"] += 1
+        if is_valid(grid, row, col, num):
+            grid[row][col] = num
+            found += count_solutions(grid, stats, limit - found)
+            grid[row][col] = 0
+            stats["backtracks"] += 1
+            if found >= limit:
+                break
+    return found
 
 
 def main():
-    global trace_mode, limit
-
-    n = 9
+    n = 0
     filename = ""
-    count_mode = False
-    gen_mode = False
-    seed = 1
+    trace = False
+    count = False
+    for arg in sys.argv[1:]:
+        if arg == "4" or arg == "9":
+            n = int(arg)
+        elif arg == "--trace":
+            trace = True
+        elif arg == "--count":
+            count = True
+        else:
+            filename = arg
 
-    args = sys.argv[1:]
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "4" or a == "9":
-            n = int(a)
-        elif a == "--trace":
-            trace_mode = True
-        elif a == "--count":
-            count_mode = True
-        elif a == "--generate":
-            gen_mode = True
-            if i + 1 < len(args):
-                i += 1
-                seed = int(args[i])
-        elif not a.startswith("-"):
-            filename = a
-        i += 1
-
-    setup(n)
-    if gen_mode:
-        generate(seed)
-        return
-    if filename == "" or not read_file(filename):
+    if n == 0 or filename == "":
         print("usage: python sudoku.py <4|9> <puzzle file> [--trace] [--count]")
-        sys.exit(1)
+        return
+
+    grid = read_puzzle(filename, n)
+    if grid is None:
+        return
+    if has_conflict(grid):
+        print("The puzzle breaks the sudoku rules")
+        return
 
     print("puzzle:")
     print_grid(grid)
     print()
 
-    limit = 2 if count_mode else 1
-    start = time.perf_counter()
-    solve()
-    end = time.perf_counter()
-    ms = (end - start) * 1000
+    stats = {"tries": 0, "backtracks": 0, "steps": 0}
+    solved = False
+    found = 0
 
-    if count_mode:
-        found = "2 or more" if sols >= 2 else str(sols)
+    start = time.time()
+    if count:
+        found = count_solutions(grid, stats, 2)
     else:
-        found = str(sols)
+        solved = solve(grid, stats, trace)
+    ms = (time.time() - start) * 1000
 
-    print(f"size             : {N}x{N}")
-    print(f"solutions found  : {found}")
-    print(f"digits tried     : {nodes}")
-    print(f"backtracks       : {backs}")
-    print(f"time (ms)        : {ms:.3f}")
+    if not count:
+        if solved:
+            print("Solution:")
+            print_grid(grid)
+        else:
+            print("No solution")
+        print()
+
+    print("size             :", str(n) + "x" + str(n))
+    if count:
+        if found >= 2:
+            print("solutions found  : 2 or more")
+        else:
+            print("solutions found  :", found)
+    print("digits tried     :", stats["tries"])
+    print("backtracks       :", stats["backtracks"])
+    print("time (ms)        :", round(ms, 3))
 
 
+# main() runs only when this file is started directly,
+# so sudoku_gui.py can import solve() without running it
 if __name__ == "__main__":
     main()
